@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>보폭 스케줄러 (Stride Scheduler)</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; line-height: 1.6; color: #333; }
+        h1, h2 { color: #2c3e50; border-bottom: 2px solid #eee; padding-bottom: 5px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .panel { background: #f9f9f9; padding: 15px; border-radius: 8px; border: 1px solid #ddd; }
+        
+        input[type="number"], input[type="text"] { padding: 8px; margin: 5px 0; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+        
+        button { padding: 8px 12px; margin: 5px 0; background-color: #3498db; color: white; border: none; border-radius: 4px; cursor: pointer; transition: background 0.2s; font-size: 14px; }
+        button:hover { background-color: #2980b9; }
+        button.danger { background-color: #e74c3c; }
+        button.danger:hover { background-color: #c0392b; }
+        button.success { background-color: #2ecc71; }
+        button.success:hover { background-color: #27ae60; }
+        button.secondary { background-color: #95a5a6; }
+        button.secondary:hover { background-color: #7f8c8d; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; background: white; table-layout: fixed; }
+        th, td { border: 1px solid #ddd; padding: 4px; text-align: center; font-size: 14px; vertical-align: middle; }
+        th { background-color: #eee; padding: 8px 4px; }
+        
+        .inline-input { 
+            width: 100%; 
+            box-sizing: border-box; 
+            text-align: center; 
+            border: 1px solid transparent; 
+            background: transparent; 
+            padding: 4px; 
+            font-family: inherit;
+            font-size: inherit;
+            border-radius: 4px;
+            -moz-appearance: textfield;
+        }
+        .inline-input::-webkit-outer-spin-button,
+        .inline-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        
+        .inline-input:hover { background-color: #f1f2f6; border: 1px solid #e1e2e6; }
+        .inline-input:focus { border: 1px solid #3498db; background: white; outline: none; }
+        
+        #log-area { width: 100%; height: 200px; font-family: monospace; padding: 10px; box-sizing: border-box; resize: vertical; background: #2b2b2b; color: #a9b7c6; border-radius: 4px; margin-top: 5px; }
+        .controls { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+        .batch-controls { display: flex; gap: 5px; margin-top: 10px; padding: 10px; background: #eaeded; border-radius: 4px; align-items: center; flex-wrap: wrap; }
+        input[type="checkbox"] { transform: scale(1.2); cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <h1>보폭 스케줄러 (Stride Scheduler)</h1>
+    
+    <div class="controls">
+        <button onclick="exportState()">💾 상태 내보내기 (JSON)</button>
+        <input type="file" id="import-file" accept=".json" style="display: none;" onchange="importState(event)">
+        <button onclick="document.getElementById('import-file').click()">📂 상태 불러오기 (JSON)</button>
+        <button class="danger" onclick="resetState()">초기화</button>
+    </div>
+
+    <div class="grid">
+        <div class="panel">
+            <h2>시스템 상태 및 노드 관리</h2>
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <label for="constant-l"><strong>상수 L:</strong> </label>
+                <input type="number" id="constant-l" value="10000" style="width: 120px;">
+                <button class="secondary" onclick="updateConstantL()">L 적용</button>
+            </div>
+            
+            <hr style="border: 0; border-top: 1px solid #ddd; margin: 15px 0;">
+            
+            <div class="controls">
+                <input type="text" id="new-node-name" placeholder="새 노드 이름" style="flex: 1;">
+                <input type="number" id="new-node-weight" placeholder="가중치" style="width: 70px;" min="1">
+                <button class="success" onclick="addNode()">노드 추가</button>
+            </div>
+
+            <div class="batch-controls">
+                <strong style="margin-right: 10px; font-size: 14px;">선택 일괄 처리:</strong>
+                <button class="secondary" onclick="batchEditWeight()">가중치 변경</button>
+                <button class="secondary" onclick="batchEditPass()">Pass 변경</button>
+                <button class="danger" onclick="batchDelete()">삭제</button>
+            </div>
+            
+            <table id="node-table">
+                <colgroup>
+                    <col style="width: 8%;">
+                    <col style="width: 25%;">
+                    <col style="width: 18%;">
+                    <col style="width: 18%;">
+                    <col style="width: 20%;">
+                    <col style="width: 11%;">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th><input type="checkbox" id="select-all" onchange="toggleSelectAll()"></th>
+                        <th>이름</th>
+                        <th>가중치</th>
+                        <th>보폭</th>
+                        <th>현재 Pass</th>
+                        <th>관리</th>
+                    </tr>
+                </thead>
+                <tbody id="node-tbody">
+                    </tbody>
+            </table>
+        </div>
+
+        <div class="panel">
+            <h2>작업 할당 (Task Allocation)</h2>
+            <div class="controls">
+                <label><strong>할당할 작업 수 (N): </strong></label>
+                <input type="number" id="task-count" value="1" min="1" style="width: 80px;">
+                <button onclick="allocateTasks()">실행</button>
+                <button class="success" onclick="exportLog()">로그 내보내기 (TXT)</button>
+                <button class="secondary" onclick="clearLog()">로그 지우기</button>
+            </div>
+            
+            <textarea id="log-area" readonly placeholder="작업 할당 로그가 여기에 표시됩니다..."></textarea>
+        </div>
+    </div>
+
+    <script>
+        // 기본 상수 L 값
+        const DEFAULT_CONSTANT_L = 10000;
+
+        let state = {
+            constantL: DEFAULT_CONSTANT_L,
+            nodes: [] 
+        };
+
+        const lInput = document.getElementById('constant-l');
+        const tbody = document.getElementById('node-tbody');
+        const logArea = document.getElementById('log-area');
+        const selectAllCheckbox = document.getElementById('select-all');
+
+        renderNodes();
+
+        // --- 유틸리티 ---
+        function getFormattedTime() {
+            const now = new Date();
+            return now.getFullYear() + "-" + 
+                String(now.getMonth() + 1).padStart(2, '0') + "-" + 
+                String(now.getDate()).padStart(2, '0') + "_" + 
+                String(now.getHours()).padStart(2, '0') + "-" + 
+                String(now.getMinutes()).padStart(2, '0') + "-" + 
+                String(now.getSeconds()).padStart(2, '0');
+        }
+
+        // 보폭(Stride) 등 특정 값이 너무 크거나 작을 때만 지수 표기법 적용
+        function formatNumber(num) {
+            if (num === 0) return "0.00";
+            const absNum = Math.abs(num);
+            if (absNum >= 100000 || absNum < 0.01) {
+                return num.toExponential(2); 
+            }
+            return num.toFixed(2);
+        }
+
+        // --- 상수 L 스케일링 로직 ---
+        function updateConstantL() {
+            const newL = Number(lInput.value);
+            if (newL <= 0) {
+                alert("상수 L은 0보다 커야 합니다.");
+                lInput.value = state.constantL;
+                return;
+            }
+            const scaleFactor = newL / state.constantL;
+            state.nodes.forEach(node => {
+                node.pass = node.pass * scaleFactor;
+            });
+            state.constantL = newL;
+            renderNodes();
+            logArea.value += `[시스템] 상수 L이 ${formatNumber(newL)}(으)로 변경됨. (스케일링 적용됨)\n`;
+            logArea.scrollTop = logArea.scrollHeight;
+        }
+
+        // --- 노드 관리 ---
+        function addNode() {
+            const nameInput = document.getElementById('new-node-name');
+            const weightInput = document.getElementById('new-node-weight');
+            const name = nameInput.value.trim();
+            const weight = Number(weightInput.value);
+
+            if (!name || weight <= 0) {
+                alert("유효한 노드 이름과 0보다 큰 가중치를 입력하세요.");
+                return;
+            }
+
+            let startingPass = 0;
+            if (state.nodes.length > 0) {
+                startingPass = Math.min(...state.nodes.map(n => n.pass));
+            }
+            state.nodes.push({ name, weight, pass: startingPass });
+            nameInput.value = '';
+            weightInput.value = '';
+            renderNodes();
+        }
+
+        function updateNodeName(index, newName) {
+            if(newName.trim() === "") {
+                alert("이름은 비워둘 수 없습니다.");
+                renderNodes(); 
+                return;
+            }
+            state.nodes[index].name = newName.trim();
+        }
+
+        function updateNodeWeight(index, newWeight) {
+            const w = Number(newWeight);
+            if (w <= 0) {
+                alert("가중치는 0보다 커야 합니다.");
+                renderNodes(); 
+                return;
+            }
+            state.nodes[index].weight = w;
+            renderNodes(); 
+        }
+
+        function updateNodePass(index, newPass) {
+            const p = Number(newPass);
+            if (isNaN(p)) {
+                alert("올바른 숫자를 입력해주세요.");
+                renderNodes();
+                return;
+            }
+            state.nodes[index].pass = p;
+            renderNodes(); 
+        }
+
+        function removeNode(index) {
+            state.nodes.splice(index, 1);
+            renderNodes();
+        }
+
+        // --- 일괄 처리 ---
+        function toggleSelectAll() {
+            const isChecked = selectAllCheckbox.checked;
+            const checkboxes = document.querySelectorAll('.node-checkbox');
+            checkboxes.forEach(cb => cb.checked = isChecked);
+        }
+
+        function getSelectedIndices() {
+            const checkboxes = document.querySelectorAll('.node-checkbox:checked');
+            return Array.from(checkboxes).map(cb => Number(cb.dataset.index));
+        }
+
+        function batchDelete() {
+            const indices = getSelectedIndices();
+            if (indices.length === 0) return alert("선택된 노드가 없습니다.");
+            
+            if (confirm(`선택한 ${indices.length}개의 노드를 삭제하시겠습니까?`)) {
+                indices.sort((a, b) => b - a).forEach(idx => {
+                    state.nodes.splice(idx, 1);
+                });
+                selectAllCheckbox.checked = false;
+                renderNodes();
+                logArea.value += `[시스템] ${indices.length}개의 노드가 일괄 삭제되었습니다.\n`;
+            }
+        }
+
+        function batchEditWeight() {
+            const indices = getSelectedIndices();
+            if (indices.length === 0) return alert("선택된 노드가 없습니다.");
+
+            const newWeightStr = prompt(`선택한 ${indices.length}개 노드에 일괄 적용할 가중치를 입력하세요:`);
+            if (newWeightStr === null) return; 
+            
+            const newWeight = Number(newWeightStr);
+            if (newWeight <= 0 || isNaN(newWeight)) {
+                return alert("올바른 가중치를 입력해주세요.");
+            }
+
+            indices.forEach(idx => {
+                state.nodes[idx].weight = newWeight;
+            });
+            renderNodes();
+            logArea.value += `[시스템] ${indices.length}개 노드의 가중치가 ${formatNumber(newWeight)}(으)로 일괄 변경되었습니다.\n`;
+        }
+
+        function batchEditPass() {
+            const indices = getSelectedIndices();
+            if (indices.length === 0) return alert("선택된 노드가 없습니다.");
+
+            const newPassStr = prompt(`선택한 ${indices.length}개 노드에 일괄 적용할 Pass 값을 입력하세요:`);
+            if (newPassStr === null) return; 
+            
+            const newPass = Number(newPassStr);
+            if (isNaN(newPass)) {
+                return alert("올바른 숫자를 입력해주세요.");
+            }
+
+            indices.forEach(idx => {
+                state.nodes[idx].pass = newPass;
+            });
+            renderNodes();
+            logArea.value += `[시스템] ${indices.length}개 노드의 Pass가 ${newPass.toFixed(2)}(으)로 일괄 변경되었습니다.\n`;
+        }
+
+        function getStride(weight) {
+            return state.constantL / weight;
+        }
+
+        function renderNodes() {
+            tbody.innerHTML = '';
+            state.nodes.forEach((node, index) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td><input type="checkbox" class="node-checkbox" data-index="${index}"></td>
+                    <td><input type="text" class="inline-input" value="${node.name}" onchange="updateNodeName(${index}, this.value)"></td>
+                    <td><input type="number" class="inline-input" value="${node.weight}" min="1" onchange="updateNodeWeight(${index}, this.value)"></td>
+                    <td>${formatNumber(getStride(node.weight))}</td>
+                    <td><input type="number" step="0.01" class="inline-input" value="${node.pass.toFixed(2)}" onchange="updateNodePass(${index}, this.value)"></td>
+                    <td><button class="danger" style="padding: 2px 6px; font-size: 12px;" onclick="removeNode(${index})">삭제</button></td>
+                `;
+                tbody.appendChild(tr);
+            });
+            lInput.value = state.constantL;
+            selectAllCheckbox.checked = false; 
+        }
+
+        // --- 스케줄링 로직 ---
+        function allocateTasks() {
+            const n = Number(document.getElementById('task-count').value);
+            if (state.nodes.length === 0) {
+                alert("작업을 할당할 노드가 없습니다.");
+                return;
+            }
+
+            let logs = [];
+            for (let i = 0; i < n; i++) {
+                let minNode = state.nodes[0];
+                for (let j = 1; j < state.nodes.length; j++) {
+                    if (state.nodes[j].pass < minNode.pass) {
+                        minNode = state.nodes[j];
+                    }
+                }
+
+                const stride = getStride(minNode.weight);
+                const prevPass = minNode.pass;
+                minNode.pass += stride;
+
+                logs.push(`[작업 ${i+1}/${n}] '${minNode.name}'에 할당됨. (Pass: ${prevPass.toFixed(2)} -> ${minNode.pass.toFixed(2)})`);
+            }
+
+            logArea.value += logs.join('\n') + '\n----------------------------------------\n';
+            logArea.scrollTop = logArea.scrollHeight; 
+            renderNodes();
+        }
+
+        // --- 상태 관리 ---
+        function clearLog() {
+            logArea.value = '';
+        }
+
+        function exportLog() {
+            const logContent = logArea.value.trim();
+            if (!logContent) {
+                alert("내보낼 로그 내용이 없습니다.");
+                return;
+            }
+            const blob = new Blob([logContent], { type: "text/plain" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `scheduler_log_${getFormattedTime()}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        function resetState() {
+            if(confirm("모든 노드, 상수 L, 상태를 초기화하시겠습니까?")) {
+                state.constantL = DEFAULT_CONSTANT_L;
+                lInput.value = DEFAULT_CONSTANT_L;
+                state.nodes = [];
+                clearLog();
+                renderNodes();
+            }
+        }
+
+        function exportState() {
+            const dataStr = JSON.stringify(state, null, 2);
+            const blob = new Blob([dataStr], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `scheduler_state_${getFormattedTime()}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        function importState(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const importedState = JSON.parse(e.target.result);
+                    if (importedState.constantL && Array.isArray(importedState.nodes)) {
+                        state = importedState;
+                        renderNodes();
+                        logArea.value += `\n[시스템] JSON 상태 파일을 성공적으로 불러왔습니다.\n----------------------------------------\n`;
+                        logArea.scrollTop = logArea.scrollHeight;
+                    } else {
+                        alert("잘못된 형식의 JSON 파일입니다.");
+                    }
+                } catch (err) {
+                    alert("JSON 파싱 오류가 발생했습니다: " + err.message);
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = ''; 
+        }
+    </script>
+</body>
+</html>
